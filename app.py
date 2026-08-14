@@ -1,8 +1,10 @@
 import os
 import base64
 import streamlit as st
+import speech_recognition as sr
 from dotenv import load_dotenv
 from openai import OpenAI
+
 
 # ============================================================
 # API KEY
@@ -332,43 +334,43 @@ else:
     )
 
     voice_question = None
-
     if audio_file:
 
-        st.audio(audio_file)
+    st.audio(audio_file)
 
-        if client:
+    if client:
 
-            with st.spinner(
-                "🎤 Converting your voice to text..."
-            ):
+        with st.spinner(
+            "🎤 Converting your voice to text..."
+        ):
 
-                try:
+            try:
 
-                    transcription = client.audio.transcriptions.create(
-                        model="openai/whisper-1",
-                        file=(
-                            "voice_question.wav",
-                            audio_file.getvalue(),
-                            "audio/wav"
-                        )
+                transcription = client.audio.transcriptions.create(
+                    model="openai/whisper-1",
+                    file=(
+                        "voice_question.wav",
+                        audio_file.getvalue(),
+                        "audio/wav"
                     )
+                )
 
-                    voice_question = transcription.text
+                voice_question = transcription.text
 
-                    st.success(
-                        "✅ Your question:"
-                    )
+                st.success(
+                    "✅ Your question:"
+                )
 
-                    st.info(
-                        voice_question
-                    )
+                st.info(
+                    voice_question
+                )
 
-                except Exception as e:
+            except Exception as e:
 
-                    st.error(
-                        f"Voice conversion error: {e}"
-                    )
+                st.error(
+                    f"Voice conversion error: {e}"
+                )
+
 
     # ========================================================
     # TEXT INPUT
