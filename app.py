@@ -1,4 +1,3 @@
-
 import os
 import base64
 import streamlit as st
@@ -6,21 +5,28 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 # ============================================================
-# LOAD API KEY
+# API KEY
 # ============================================================
 
 load_dotenv()
 
 api_key = os.getenv("OPENROUTER_API_KEY")
 
-# ============================================================
-# OPENROUTER CLIENT
-# ============================================================
+if not api_key:
+    try:
+        api_key = st.secrets["OPENROUTER_API_KEY"]
+    except Exception:
+        api_key = None
 
-client = OpenAI(
-    api_key=api_key,
-    base_url="https://openrouter.ai/api/v1"
-)
+if api_key:
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://openrouter.ai/api/v1"
+    )
+else:
+    client = None
+
+MODEL = "openai/gpt-4o-mini"
 
 # ============================================================
 # PAGE CONFIG
@@ -29,82 +35,115 @@ client = OpenAI(
 st.set_page_config(
     page_title="My Chatbot",
     page_icon="🤖",
-    layout="centered"
+    layout="wide"
 )
 
 # ============================================================
-# CUSTOM CSS
+# CSS
 # ============================================================
 
 st.markdown("""
 <style>
 
 .stApp {
-    background: linear-gradient(135deg, #0b1020, #111827, #172554);
-    color: white;
+    background: linear-gradient(
+        135deg,
+        #eaf8ff,
+        #d9f3ff,
+        #c8edff
+    );
+    color: #172033;
 }
 
-.main-title {
+.block-container {
+    max-width: 1000px;
+    padding-top: 25px;
+    padding-bottom: 100px;
+}
+
+/* Header */
+
+.title {
     text-align: center;
     font-size: 42px;
     font-weight: 800;
-    margin-top: 10px;
-    margin-bottom: 5px;
+    color: #12395b;
 }
 
 .subtitle {
     text-align: center;
-    color: #b9c4d6;
     font-size: 17px;
+    color: #50708b;
     margin-bottom: 25px;
 }
 
-.chat-card {
-    background: rgba(255,255,255,0.06);
+/* Chat */
+
+[data-testid="stChatMessage"] {
+    background: rgba(255,255,255,0.85);
+    border: 1px solid rgba(100,160,190,0.25);
     border-radius: 18px;
-    padding: 18px;
-    margin-bottom: 15px;
+    padding: 12px;
+    margin-bottom: 12px;
 }
 
-.photo-card {
-    background: rgba(59,130,246,0.12);
-    border: 1px solid rgba(96,165,250,0.35);
-    border-radius: 18px;
-    padding: 15px;
-    margin-bottom: 15px;
+/* Sidebar */
+
+[data-testid="stSidebar"] {
+    background: #f4fbff;
 }
+
+/* Buttons */
 
 .stButton > button {
     border-radius: 12px;
     font-weight: 600;
 }
 
+/* Upload */
+
+[data-testid="stFileUploader"] {
+    background: white;
+    border-radius: 15px;
+    padding: 8px;
+}
+
+/* Footer */
+
+.footer {
+    text-align: center;
+    color: #527087;
+    padding: 20px;
+    margin-top: 30px;
+}
+
 </style>
 """, unsafe_allow_html=True)
-
-# ============================================================
-# HEADER
-# ============================================================
-
-st.markdown(
-    '<div class="main-title">🤖 My Chatbot</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="subtitle">AI Assistant • Powered by OpenRouter</div>',
-    unsafe_allow_html=True
-)
 
 # ============================================================
 # SESSION STATE
 # ============================================================
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+if "chats" not in st.session_state:
+    st.session_state.chats = {}
 
-if "uploaded_image" not in st.session_state:
-    st.session_state.uploaded_image = None
+if "current_chat" not in st.session_state:
+    st.session_state.current_chat = None
+
+# ============================================================
+# NEW CHAT FUNCTION
+# ============================================================
+
+def create_new_chat():
+
+    chat_number = len(st.session_state.chats) + 1
+
+    chat_id = f"Chat {chat_number}"
+
+    st.session_state.chats[chat_id] = []
+
+    st.session_state.current_chat = chat_id
+
 
 # ============================================================
 # SIDEBAR
@@ -112,189 +151,413 @@ if "uploaded_image" not in st.session_state:
 
 with st.sidebar:
 
-    st.header("⚙️ Chat Settings")
+    st.markdown("## 🤖 My Chatbot")
 
-    if st.button("🗑️ Clear Chat", use_container_width=True):
-        st.session_state.messages = []
-        st.session_state.uploaded_image = None
+    st.markdown("---")
+
+    if st.button(
+        "➕ New Chat",
+        use_container_width=True
+    ):
+
+        create_new_chat()
+
         st.rerun()
 
-    st.divider()
+    st.markdown("### 🕘 Chat History")
 
-    st.markdown("### 📷 Upload Photo")
+    if st.session_state.chats:
 
-    image_file = st.file_uploader(
-        "Choose an image",
-        type=["jpg", "jpeg", "png"],
-        help="Upload a photo and ask questions about it."
-    )
+        for chat_id in list(
+            st.session_state.chats.keys()
+        ):
 
-    if image_file is not None:
+            messages = st.session_state.chats[chat_id]
 
-        st.session_state.uploaded_image = image_file
+            if messages:
 
-        st.success("✅ Photo uploaded!")
+                first_question = messages[0].get(
+                    "content",
+                    "New Chat"
+                )
 
-        st.image(
-            image_file,
-            caption="Uploaded Photo",
-            use_container_width=True
-        )
+                title = first_question[:35]
 
-# ============================================================
-# SHOW UPLOADED PHOTO
-# ============================================================
+                if st.button(
+                    f"💬 {title}",
+                    key=f"history_{chat_id}",
+                    use_container_width=True
+                ):
 
-if st.session_state.uploaded_image is not None:
+                    st.session_state.current_chat = chat_id
 
-    st.markdown(
-        '<div class="photo-card"><b>📷 Photo is ready!</b><br>'
-        'Ask something about this image below.</div>',
-        unsafe_allow_html=True
-    )
+                    st.rerun()
 
-# ============================================================
-# CHAT HISTORY
-# ============================================================
+            else:
 
-for message in st.session_state.messages:
+                if st.button(
+                    f"💬 {chat_id}",
+                    key=f"empty_{chat_id}",
+                    use_container_width=True
+                ):
 
-    role = message["role"]
+                    st.session_state.current_chat = chat_id
 
-    if role == "user":
-
-        with st.chat_message("user", avatar="👤"):
-            st.markdown(message["content"])
+                    st.rerun()
 
     else:
 
-        with st.chat_message("assistant", avatar="🤖"):
-            st.markdown(message["content"])
+        st.caption("No chats yet.")
+
+    st.markdown("---")
+
+    if st.session_state.current_chat:
+
+        if st.button(
+            "🗑️ Delete Current Chat",
+            use_container_width=True
+        ):
+
+            del st.session_state.chats[
+                st.session_state.current_chat
+            ]
+
+            st.session_state.current_chat = None
+
+            st.rerun()
 
 # ============================================================
-# CHAT INPUT
+# MAIN HEADER
 # ============================================================
 
-prompt = st.chat_input(
-    "Message your AI assistant..."
+st.markdown(
+    '<div class="title">🤖 My Chatbot</div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    '<div class="subtitle">'
+    'AI Assistant • Voice • Images • Chat'
+    '</div>',
+    unsafe_allow_html=True
 )
 
 # ============================================================
-# SEND MESSAGE
+# NO CHAT SELECTED
 # ============================================================
 
-if prompt:
+if st.session_state.current_chat is None:
 
-    # --------------------------------------------------------
-    # SAVE USER MESSAGE
-    # --------------------------------------------------------
-
-    st.session_state.messages.append(
-        {
-            "role": "user",
-            "content": prompt
-        }
+    st.markdown(
+        """
+        <div style="
+        text-align:center;
+        margin-top:100px;
+        color:#45657a;
+        ">
+        <h2>👋 Hello!</h2>
+        <p>Start a new chat and ask me anything.</p>
+        <p>🎤 Voice &nbsp; 📷 Images &nbsp; 💬 Chat</p>
+        </div>
+        """,
+        unsafe_allow_html=True
     )
 
-    with st.chat_message("user", avatar="👤"):
-        st.markdown(prompt)
+else:
 
-    # --------------------------------------------------------
-    # AI RESPONSE
-    # --------------------------------------------------------
+    current_messages = st.session_state.chats[
+        st.session_state.current_chat
+    ]
 
-    with st.chat_message("assistant", avatar="🤖"):
+    # ========================================================
+    # SHOW CURRENT CHAT HISTORY
+    # ========================================================
 
-        with st.spinner("Thinking..."):
+    for message in current_messages:
 
-            try:
+        with st.chat_message(
+            message["role"],
+            avatar=(
+                "👤"
+                if message["role"] == "user"
+                else "🤖"
+            )
+        ):
 
-                # =================================================
-                # IMAGE + TEXT
-                # =================================================
+            if message.get("image"):
 
-                if st.session_state.uploaded_image is not None:
-
-                    image_bytes = (
-                        st.session_state.uploaded_image
-                        .getvalue()
-                    )
-
-                    image_base64 = base64.b64encode(
-                        image_bytes
-                    ).decode("utf-8")
-
-                    mime_type = (
-                        st.session_state.uploaded_image.type
-                    )
-
-                    messages = [
-                        {
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": prompt
-                                },
-                                {
-                                    "type": "image_url",
-                                    "image_url": {
-                                        "url":
-                                        f"data:{mime_type};base64,{image_base64}"
-                                    }
-                                }
-                            ]
-                        }
-                    ]
-
-                # =================================================
-                # TEXT ONLY
-                # =================================================
-
-                else:
-
-                    messages = st.session_state.messages
-
-                # =================================================
-                # OPENROUTER REQUEST
-                # =================================================
-
-                response = client.chat.completions.create(
-
-                    model="openai/gpt-4o-mini",
-
-                    messages=messages
-
+                st.image(
+                    message["image"],
+                    caption="Uploaded Photo",
+                    use_container_width=True
                 )
 
-                answer = response.choices[0].message.content
+            st.markdown(
+                message["content"]
+            )
 
-                st.markdown(answer)
+    # ========================================================
+    # PHOTO UPLOAD
+    # ========================================================
 
-                # ------------------------------------------------
-                # SAVE AI RESPONSE
-                # ------------------------------------------------
+    st.markdown("### 📷 Photo")
 
-                st.session_state.messages.append(
+    uploaded_file = st.file_uploader(
+        "Upload a photo",
+        type=[
+            "jpg",
+            "jpeg",
+            "png",
+            "webp"
+        ],
+        label_visibility="collapsed"
+    )
+
+    if uploaded_file:
+
+        st.image(
+            uploaded_file,
+            caption="Selected Photo",
+            use_container_width=True
+        )
+
+    # ========================================================
+    # MIC / AUDIO
+    # ========================================================
+
+    st.markdown("### 🎤 Voice Question")
+
+    audio_file = st.audio_input(
+        "Tap the microphone and speak"
+    )
+
+    voice_question = None
+
+    if audio_file:
+
+        st.audio(audio_file)
+
+        if client:
+
+            with st.spinner(
+                "🎤 Converting your voice to text..."
+            ):
+
+                try:
+
+                    transcription = client.audio.transcriptions.create(
+                        model="openai/whisper-1",
+                        file=(
+                            "voice_question.wav",
+                            audio_file.getvalue(),
+                            "audio/wav"
+                        )
+                    )
+
+                    voice_question = transcription.text
+
+                    st.success(
+                        "✅ Your question:"
+                    )
+
+                    st.info(
+                        voice_question
+                    )
+
+                except Exception as e:
+
+                    st.error(
+                        f"Voice conversion error: {e}"
+                    )
+
+    # ========================================================
+    # TEXT INPUT
+    # ========================================================
+
+    typed_question = st.chat_input(
+        "Message your AI assistant..."
+    )
+
+    # ========================================================
+    # FINAL QUESTION
+    # ========================================================
+
+    question = (
+        typed_question
+        if typed_question
+        else voice_question
+    )
+
+    # ========================================================
+    # SEND QUESTION
+    # ========================================================
+
+    if question:
+
+        if not client:
+
+            st.error(
+                "❌ OPENROUTER_API_KEY not found."
+            )
+
+            st.stop()
+
+        # ----------------------------------------------------
+        # IMAGE DATA
+        # ----------------------------------------------------
+
+        image_bytes = None
+
+        if uploaded_file:
+
+            image_bytes = uploaded_file.getvalue()
+
+        # ----------------------------------------------------
+        # SHOW USER QUESTION
+        # ----------------------------------------------------
+
+        with st.chat_message(
+            "user",
+            avatar="👤"
+        ):
+
+            if image_bytes:
+
+                st.image(
+                    image_bytes,
+                    caption="Uploaded Photo",
+                    use_container_width=True
+                )
+
+            st.markdown(question)
+
+        # ----------------------------------------------------
+        # SAVE USER MESSAGE
+        # ----------------------------------------------------
+
+        current_messages.append(
+            {
+                "role": "user",
+                "content": question,
+                "image": image_bytes
+            }
+        )
+
+        # ----------------------------------------------------
+        # PREPARE API HISTORY
+        # ----------------------------------------------------
+
+        api_messages = []
+
+        for message in current_messages:
+
+            if (
+                message["role"] == "user"
+                and message.get("image")
+            ):
+
+                encoded_image = base64.b64encode(
+                    message["image"]
+                ).decode("utf-8")
+
+                content = [
                     {
-                        "role": "assistant",
-                        "content": answer
+                        "type": "text",
+                        "text": message["content"]
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url":
+                            "data:image/jpeg;base64,"
+                            + encoded_image
+                        }
+                    }
+                ]
+
+                api_messages.append(
+                    {
+                        "role": "user",
+                        "content": content
                     }
                 )
 
-            except Exception as e:
+            else:
 
-                answer = f"❌ Error: {str(e)}"
+                api_messages.append(
+                    {
+                        "role": message["role"],
+                        "content": message["content"]
+                    }
+                )
 
-                st.error(answer)
+        # ----------------------------------------------------
+        # AI RESPONSE
+        # ----------------------------------------------------
+
+        with st.chat_message(
+            "assistant",
+            avatar="🤖"
+        ):
+
+            with st.spinner(
+                "🤖 Thinking..."
+            ):
+
+                try:
+
+                    response = client.chat.completions.create(
+                        model=MODEL,
+                        messages=api_messages
+                    )
+
+                    answer = (
+                        response
+                        .choices[0]
+                        .message
+                        .content
+                    )
+
+                    st.markdown(answer)
+
+                except Exception as e:
+
+                    answer = (
+                        f"❌ Error: {str(e)}"
+                    )
+
+                    st.error(answer)
+
+        # ----------------------------------------------------
+        # SAVE AI RESPONSE
+        # ----------------------------------------------------
+
+        current_messages.append(
+            {
+                "role": "assistant",
+                "content": answer,
+                "image": None
+            }
+        )
+
+        st.rerun()
 
 # ============================================================
 # FOOTER
 # ============================================================
 
-st.markdown("---")
-
 st.markdown(
-    "<center>Made with ❤️ using Streamlit + OpenRouter</center>",
+    """
+    <div class="footer">
+        <b>🤖 My Chatbot</b>
+        <br>
+        Your AI Assistant
+        <br><br>
+        © 2026 My Chatbot
+    </div>
+    """,
     unsafe_allow_html=True
-) 
+        )
+
+    
+
