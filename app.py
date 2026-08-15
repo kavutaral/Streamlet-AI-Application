@@ -1,8 +1,9 @@
-import os
+    import os
 import base64
 import streamlit as st
 from dotenv import load_dotenv
 from openai import OpenAI
+from streamlit_mic_recorder import speech_to_text
 
 # ============================================================
 # API KEY
@@ -26,6 +27,7 @@ if api_key:
 else:
     client = None
 
+# Text model only
 MODEL = "openai/gpt-4o-mini"
 
 # ============================================================
@@ -61,8 +63,6 @@ st.markdown("""
     padding-bottom: 100px;
 }
 
-/* Header */
-
 .title {
     text-align: center;
     font-size: 42px;
@@ -77,8 +77,6 @@ st.markdown("""
     margin-bottom: 25px;
 }
 
-/* Chat */
-
 [data-testid="stChatMessage"] {
     background: rgba(255,255,255,0.85);
     border: 1px solid rgba(100,160,190,0.25);
@@ -87,28 +85,20 @@ st.markdown("""
     margin-bottom: 12px;
 }
 
-/* Sidebar */
-
 [data-testid="stSidebar"] {
     background: #f4fbff;
 }
-
-/* Buttons */
 
 .stButton > button {
     border-radius: 12px;
     font-weight: 600;
 }
 
-/* Upload */
-
 [data-testid="stFileUploader"] {
     background: white;
     border-radius: 15px;
     padding: 8px;
 }
-
-/* Footer */
 
 .footer {
     text-align: center;
@@ -130,8 +120,9 @@ if "chats" not in st.session_state:
 if "current_chat" not in st.session_state:
     st.session_state.current_chat = None
 
+
 # ============================================================
-# NEW CHAT FUNCTION
+# NEW CHAT
 # ============================================================
 
 def create_new_chat():
@@ -168,9 +159,7 @@ with st.sidebar:
 
     if st.session_state.chats:
 
-        for chat_id in list(
-            st.session_state.chats.keys()
-        ):
+        for chat_id in list(st.session_state.chats.keys()):
 
             messages = st.session_state.chats[chat_id]
 
@@ -226,6 +215,7 @@ with st.sidebar:
 
             st.rerun()
 
+
 # ============================================================
 # MAIN HEADER
 # ============================================================
@@ -241,6 +231,7 @@ st.markdown(
     '</div>',
     unsafe_allow_html=True
 )
+
 
 # ============================================================
 # NO CHAT SELECTED
@@ -270,7 +261,7 @@ else:
     ]
 
     # ========================================================
-    # SHOW CURRENT CHAT HISTORY
+    # SHOW CHAT HISTORY
     # ========================================================
 
     for message in current_messages:
@@ -295,6 +286,7 @@ else:
             st.markdown(
                 message["content"]
             )
+
 
     # ========================================================
     # PHOTO UPLOAD
@@ -321,54 +313,35 @@ else:
             use_container_width=True
         )
 
+
     # ========================================================
-    # MIC / AUDIO
+    # FREE VOICE → TEXT
     # ========================================================
 
     st.markdown("### 🎤 Voice Question")
 
-    audio_file = st.audio_input(
-        "Tap the microphone and speak"
+    st.caption(
+        "Tap the microphone, speak your question, "
+        "then stop recording."
     )
 
-    voice_question = None
+    voice_question = speech_to_text(
+        language="en",
+        start_prompt="🎤 Start Speaking",
+        stop_prompt="⏹️ Stop",
+        just_once=True,
+        use_container_width=True,
+        key="voice_stt"
+    )
 
-    if audio_file:
+    if voice_question:
 
-        st.audio(audio_file)
+        st.success("✅ Voice converted to text")
 
-        if client:
+        st.info(
+            f"📝 Your question: {voice_question}"
+        )
 
-            with st.spinner(
-                "🎤 Converting your voice to text..."
-            ):
-
-                try:
-
-                    transcription = client.audio.transcriptions.create(
-                        model="openai/whisper-1",
-                        file=(
-                            "voice_question.wav",
-                            audio_file.getvalue(),
-                            "audio/wav"
-                        )
-                    )
-
-                    voice_question = transcription.text
-
-                    st.success(
-                        "✅ Your question:"
-                    )
-
-                    st.info(
-                        voice_question
-                    )
-
-                except Exception as e:
-
-                    st.error(
-                        f"Voice conversion error: {e}"
-                    )
 
     # ========================================================
     # TEXT INPUT
@@ -377,6 +350,7 @@ else:
     typed_question = st.chat_input(
         "Message your AI assistant..."
     )
+
 
     # ========================================================
     # FINAL QUESTION
@@ -387,6 +361,7 @@ else:
         if typed_question
         else voice_question
     )
+
 
     # ========================================================
     # SEND QUESTION
@@ -402,6 +377,7 @@ else:
 
             st.stop()
 
+
         # ----------------------------------------------------
         # IMAGE DATA
         # ----------------------------------------------------
@@ -411,6 +387,7 @@ else:
         if uploaded_file:
 
             image_bytes = uploaded_file.getvalue()
+
 
         # ----------------------------------------------------
         # SHOW USER QUESTION
@@ -431,6 +408,7 @@ else:
 
             st.markdown(question)
 
+
         # ----------------------------------------------------
         # SAVE USER MESSAGE
         # ----------------------------------------------------
@@ -442,6 +420,7 @@ else:
                 "image": image_bytes
             }
         )
+
 
         # ----------------------------------------------------
         # PREPARE API HISTORY
@@ -491,6 +470,7 @@ else:
                     }
                 )
 
+
         # ----------------------------------------------------
         # AI RESPONSE
         # ----------------------------------------------------
@@ -528,6 +508,7 @@ else:
 
                     st.error(answer)
 
+
         # ----------------------------------------------------
         # SAVE AI RESPONSE
         # ----------------------------------------------------
@@ -541,6 +522,7 @@ else:
         )
 
         st.rerun()
+
 
 # ============================================================
 # FOOTER
@@ -557,4 +539,4 @@ st.markdown(
     </div>
     """,
     unsafe_allow_html=True
-)
+        )
