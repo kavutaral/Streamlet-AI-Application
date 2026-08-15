@@ -1,9 +1,14 @@
 import os
 import base64
+import io
+import hashlib
+
 import streamlit as st
 from dotenv import load_dotenv
 from openai import OpenAI
-from streamlit_mic_recorder import speech_to_text
+from streamlit_mic_recorder import mic_recorder
+import speech_recognition as sr
+
 
 # ============================================================
 # API KEY
@@ -27,8 +32,10 @@ if api_key:
 else:
     client = None
 
-# Text model only
+
+# Text + Vision model
 MODEL = "openai/gpt-4o-mini"
+
 
 # ============================================================
 # PAGE CONFIG
@@ -39,6 +46,7 @@ st.set_page_config(
     page_icon="🤖",
     layout="wide"
 )
+
 
 # ============================================================
 # CSS
@@ -78,7 +86,7 @@ st.markdown("""
 }
 
 [data-testid="stChatMessage"] {
-    background: rgba(255,255,255,0.85);
+    background: rgba(255,255,255,0.88);
     border: 1px solid rgba(100,160,190,0.25);
     border-radius: 18px;
     padding: 12px;
@@ -110,6 +118,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
 # ============================================================
 # SESSION STATE
 # ============================================================
@@ -119,6 +128,12 @@ if "chats" not in st.session_state:
 
 if "current_chat" not in st.session_state:
     st.session_state.current_chat = None
+
+if "voice_key" not in st.session_state:
+    st.session_state.voice_key = 0
+
+if "last_audio_hash" not in st.session_state:
+    st.session_state.last_audio_hash = None
 
 
 # ============================================================
@@ -217,7 +232,7 @@ with st.sidebar:
 
 
 # ============================================================
-# MAIN HEADER
+# HEADER
 # ============================================================
 
 st.markdown(
@@ -260,6 +275,7 @@ else:
         st.session_state.current_chat
     ]
 
+
     # ========================================================
     # SHOW CHAT HISTORY
     # ========================================================
@@ -281,6 +297,13 @@ else:
                     message["image"],
                     caption="Uploaded Photo",
                     use_container_width=True
+                )
+
+            if message.get("audio"):
+
+                st.audio(
+                    message["audio"],
+                    format="audio/wav"
                 )
 
             st.markdown(
@@ -305,42 +328,243 @@ else:
         label_visibility="collapsed"
     )
 
+    image_bytes = None
+
     if uploaded_file:
 
+        image_bytes = uploaded_file.getvalue()
+
         st.image(
-            uploaded_file,
+            image_bytes,
             caption="Selected Photo",
             use_container_width=True
         )
 
+        st.success("✅ Photo uploaded successfully")
+
 
     # ========================================================
-    # FREE VOICE → TEXT
+    # PHOTO QUESTION
+    # ========================================================
+
+    photo_question = None
+
+    if uploaded_file:
+
+        photo_question = st.text_input(
+            "Ask something about this photo",
+            placeholder="Example: Explain this image..."
+        )
+
+        analyze_photo = st.button(
+            "🔍 Analyze Photo",
+            use_container_width=True
+        )
+
+        if analyze_photo:
+
+            if not client:
+
+                st.error(
+                    "❌ OPENROUTER_API_KEY not found."
+                )
+
+                st.stop()
+
+            if not photo_question:
+
+                photo_question = (
+                    "Explain this image in simple English. "
+                    "Describe what you can see and give "
+                    "the important details."
+                )
+
+            encoded_image = base64.b64encode(
+                image_bytes
+            ).decode("utf-8")
+
+            image_type = uploaded_file.type
+
+            with st.chat_message(
+                "user",
+                avatar="👤"
+            ):
+
+                st.image(
+                    image_bytes,
+                    caption="Uploaded Photo",
+                    use_container_width=True
+                )
+
+                st.markdown(photo_question)
+
+            with st.chat_message(
+                "assistant",
+                avatar="🤖"
+            ):
+
+                with st.spinner(
+                    "🤖 Analyzing photo..."
+                ):
+
+                    try:
+
+                        response = client.chat.completions.create(
+                            model=MODEL,
+                            messages=[
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": photo_question
+                                        },
+                                        {
+                                            "type": "image_url",
+                                            "image_url": {
+                                                "url":
+                                                f"data:{image_type};base64,"
+                                                + encoded_image
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        )
+
+                        answer = (
+                            response
+                            .choices[0]
+                            .message
+                            .content
+                        )
+
+                        st.markdown(answer)
+
+                        current_messages.append(
+                            {
+                                "role": "user",
+                                "content": photo_question,
+                                "image": image_bytes,
+                                "audio": None
+                            }
+                        )
+
+                        current_messages.append(
+                            {
+                                "role": "assistant",
+                                "content": answer,
+                                "image": None,
+                                "audio": None
+                            }
+                        )
+
+                        st.rerun()
+
+                    except Exception as e:
+
+                        st.error(
+                            f"❌ Photo analysis error: {e}"
+                        )
+
+
+    # ========================================================
+    # VOICE QUESTION
     # ========================================================
 
     st.markdown("### 🎤 Voice Question")
 
     st.caption(
-        "Tap the microphone, speak your question, "
-        "then stop recording."
+        "Tap the microphone, speak your question, then stop."
     )
 
-    voice_question = speech_to_text(
-        language="en",
-        start_prompt="🎤 Start Speaking",
-        stop_prompt="⏹️ Stop",
+    voice_result = mic_recorder(
+        start_prompt="🎤 Start Recording",
+        stop_prompt="⏹️ Stop Recording",
         just_once=True,
         use_container_width=True,
-        key="voice_stt"
+        format="wav",
+        key=f"voice_{st.session_state.voice_key}"
     )
 
-    if voice_question:
+    voice_question = None
+    voice_audio = None
 
-        st.success("✅ Voice converted to text")
 
-        st.info(
-            f"📝 Your question: {voice_question}"
+    # ========================================================
+    # CONVERT VOICE TO TEXT
+    # ========================================================
+
+    if voice_result:
+
+        voice_audio = voice_result["bytes"]
+
+        audio_hash = hashlib.md5(
+            voice_audio
+        ).hexdigest()
+
+        st.markdown("#### 🔊 Your Question Audio")
+
+        st.audio(
+            voice_audio,
+            format="audio/wav"
         )
+
+        if audio_hash != st.session_state.last_audio_hash:
+
+            st.session_state.last_audio_hash = audio_hash
+
+            with st.spinner(
+                "🎤 Converting voice to text..."
+            ):
+
+                try:
+
+                    recognizer = sr.Recognizer()
+
+                    audio_file = sr.AudioFile(
+                        io.BytesIO(voice_audio)
+                    )
+
+                    with audio_file as source:
+
+                        audio_data = recognizer.record(
+                            source
+                        )
+
+                    # Free speech-to-text
+                    voice_question = recognizer.recognize_google(
+                        audio_data,
+                        language="en-IN"
+                    )
+
+                    st.success(
+                        "✅ Voice converted to text"
+                    )
+
+                    st.info(
+                        f"📝 Your question: {voice_question}"
+                    )
+
+                except sr.UnknownValueError:
+
+                    st.error(
+                        "❌ Voice was not clear. "
+                        "Please speak again."
+                    )
+
+                except sr.RequestError:
+
+                    st.error(
+                        "❌ Speech recognition service "
+                        "is unavailable. Check internet."
+                    )
+
+                except Exception as e:
+
+                    st.error(
+                        f"❌ Voice conversion error: {e}"
+                    )
 
 
     # ========================================================
@@ -379,18 +603,7 @@ else:
 
 
         # ----------------------------------------------------
-        # IMAGE DATA
-        # ----------------------------------------------------
-
-        image_bytes = None
-
-        if uploaded_file:
-
-            image_bytes = uploaded_file.getvalue()
-
-
-        # ----------------------------------------------------
-        # SHOW USER QUESTION
+        # USER MESSAGE
         # ----------------------------------------------------
 
         with st.chat_message(
@@ -406,6 +619,13 @@ else:
                     use_container_width=True
                 )
 
+            if voice_audio:
+
+                st.audio(
+                    voice_audio,
+                    format="audio/wav"
+                )
+
             st.markdown(question)
 
 
@@ -417,7 +637,8 @@ else:
             {
                 "role": "user",
                 "content": question,
-                "image": image_bytes
+                "image": image_bytes,
+                "audio": voice_audio
             }
         )
 
@@ -517,9 +738,19 @@ else:
             {
                 "role": "assistant",
                 "content": answer,
-                "image": None
+                "image": None,
+                "audio": None
             }
         )
+
+
+        # ----------------------------------------------------
+        # RESET MICROPHONE
+        # ----------------------------------------------------
+
+        st.session_state.voice_key += 1
+
+        st.session_state.last_audio_hash = None
 
         st.rerun()
 
@@ -539,4 +770,4 @@ st.markdown(
     </div>
     """,
     unsafe_allow_html=True
-        )
+    )
